@@ -23,6 +23,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: Georgia, 'T
 button { font-family: inherit; cursor: pointer; }
 .overlay { position: absolute; inset: 0; pointer-events: none; }
 .overlay > * { pointer-events: auto; }
+.vig-overlay {
+  position: absolute; inset: 0; pointer-events: none; z-index: 5;
+  background: radial-gradient(ellipse at center, rgba(0,0,0,0) 58%, rgba(0,0,0,0.28) 100%);
+}
 .panel {
   background: var(--panel);
   border: 1px solid var(--panel-line);

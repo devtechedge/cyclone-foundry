@@ -1,43 +1,54 @@
 import * as THREE from "three";
 import type { QualityProfile } from "../util/quality";
+import { AtmosphereCore } from "./AtmosphereCore";
 
 const PUFF = `
 attribute vec3 aOffset;
 attribute float aScale;
-attribute float aDensity;
-varying float vDensity;
-varying float vLight;
+attribute float aPhase;
+attribute float aTargetDensity;
+varying float vDens;
+varying float vBright;
 uniform float uTime;
+uniform float uCover;
 uniform vec3 uWind;
 void main() {
-  vec3 pos = position * aScale;
-  pos += aOffset;
-  pos.x += sin(uTime * 0.4 + aOffset.y * 0.5) * uWind.x * aScale * 0.8;
-  pos.z += cos(uTime * 0.35 + aOffset.x * 0.5) * uWind.z * aScale * 0.8;
-  vLight = 0.65 + 0.35 * sin(aOffset.x * 0.7 + uTime * 0.2);
-  vDensity = aDensity;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+  vec3 off = aOffset;
+  off.x += sin(uTime * 0.18 + aPhase * 6.2831) * uWind.x * aScale * 0.5;
+  off.z += cos(uTime * 0.14 + aPhase * 4.1) * uWind.z * aScale * 0.5;
+  vec4 mv = modelViewMatrix * vec4(off, 1.0);
+  float size = aScale * 2400.0 / max(0.001, -mv.z) * (0.5 + 0.7 * uCover);
+  gl_PointSize = clamp(size, 5.0, 420.0);
+  vDens = aTargetDensity * uCover;
+  vBright = 0.5 + 0.5 * smoothstep(40.0, 170.0, off.y);
+  gl_Position = projectionMatrix * mv;
 }
 `;
 
 const PUFF_FRAG = `
-varying float vDensity;
-varying float vLight;
+varying float vDens;
+varying float vBright;
 uniform vec3 uTint;
-uniform float uCover;
+uniform vec3 uDeep;
 void main() {
-  float d = vDensity * uCover;
-  if (d < 0.03) discard;
-  vec3 col = mix(vec3(0.16, 0.17, 0.20), uTint, vLight * 0.6);
-  gl_FragColor = vec4(col, smoothstep(0.0, 0.5, d) * 0.62);
+  vec2 uv = gl_PointCoord * 2.0 - 1.0;
+  float r2 = dot(uv, uv);
+  if (r2 > 1.0) discard;
+  float soft = smoothstep(1.0, 0.3, r2);
+  vec3 base = mix(uDeep, uTint, vBright);
+  float a = soft * vDens * 0.95 * (0.65 + 0.35 * vBright);
+  if (a < 0.02) discard;
+  gl_FragColor = vec4(base, a);
 }
 `;
 
 interface PuffData {
   offsets: Float32Array;
   scales: Float32Array;
-  densities: Float32Array;
-  anchors: Float32Array; // x,z world for field sampling
+  phases: Float32Array;
+  targets: Float32Array;
+  baseY: Float32Array;
+  anchors: Float32Array;
 }
 
 export class WeatherFX {
@@ -65,6 +76,7 @@ export class WeatherFX {
   constructor(
     private scene: THREE.Scene,
     quality: QualityProfile,
+    private sim: AtmosphereCore,
   ) {
     this.cloudPuffs = quality.cloudPuffs;
     this.rainDrops = quality.rainDrops;
@@ -91,28 +103,34 @@ export class WeatherFX {
 
   private buildClouds() {
     const n = this.cloudPuffs;
+    const positions = new Float32Array(n * 3);
     const offsets = new Float32Array(n * 3);
     const scales = new Float32Array(n);
-    const densities = new Float32Array(n);
+    const phases = new Float32Array(n);
+    const targets = new Float32Array(n);
+    const baseY = new Float32Array(n);
     const anchors = new Float32Array(n * 2);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
-      const r = 18 + Math.random() * 260;
+      const r = 18 + Math.random() * 280;
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
       offsets[i * 3] = x;
-      offsets[i * 3 + 1] = 45 + Math.random() * 120;
+      offsets[i * 3 + 1] = 48 + Math.random() * 120;
       offsets[i * 3 + 2] = z;
-      scales[i] = 5 + Math.random() * 26;
-      densities[i] = 0.2 + Math.random() * 0.8;
+      baseY[i] = offsets[i * 3 + 1];
+      scales[i] = 3.5 + Math.random() * 7;
+      phases[i] = Math.random();
+      targets[i] = 0.02 + Math.random() * 0.1;
       anchors[i * 2] = x;
       anchors[i * 2 + 1] = z;
     }
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(8 * 3), 3));
+    geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
     geo.setAttribute("aOffset", new THREE.BufferAttribute(offsets, 3));
     geo.setAttribute("aScale", new THREE.BufferAttribute(scales, 1));
-    geo.setAttribute("aDensity", new THREE.BufferAttribute(densities, 1));
+    geo.setAttribute("aPhase", new THREE.BufferAttribute(phases, 1));
+    geo.setAttribute("aTargetDensity", new THREE.BufferAttribute(targets, 1));
     const mat = new THREE.ShaderMaterial({
       vertexShader: PUFF,
       fragmentShader: PUFF_FRAG,
@@ -122,13 +140,14 @@ export class WeatherFX {
         uTime: { value: 0 },
         uWind: { value: new THREE.Vector3(1, 0, 0.4) },
         uTint: { value: new THREE.Color(0xd8e2ec) },
+        uDeep: { value: new THREE.Color(0x5a6a7e) },
         uCover: { value: 0 },
       },
     });
     this.puff = new THREE.Points(geo, mat);
     this.puff.frustumCulled = false;
     this.cloudGroup.add(this.puff);
-    this.puffData = { offsets, scales, densities, anchors };
+    this.puffData = { offsets, scales, phases, targets, baseY, anchors };
   }
 
   private buildRain() {
@@ -149,7 +168,7 @@ export class WeatherFX {
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     const mat = new THREE.PointsMaterial({
       color: 0x9fb4c8,
-      size: 0.5,
+      size: 0.7,
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -251,13 +270,32 @@ export class WeatherFX {
   }
 
   update(dt: number, time: number, storm: number, precip: number) {
-    // clouds
+    // clouds: per-puff field-driven soft billboards
     if (this.puff && this.puffData) {
+      const data = this.puffData;
       const mat = this.puff.material as THREE.ShaderMaterial;
       mat.uniforms.uTime.value = time;
-      mat.uniforms.uCover.value = storm;
-      mat.uniforms.uWind.value.set(0.6 + storm * 2, 0, 0.25);
+      mat.uniforms.uCover.value = Math.min(1.0, storm);
+      mat.uniforms.uWind.value.set(0.5 + storm * 1.8, 0, 0.3 + storm * 0.6);
       mat.uniforms.uTint.value.copy(this.stormColor).lerp(new THREE.Color(0xf2e8d0), 1 - storm);
+      const n = data.targets.length;
+      for (let i = 0; i < n; i++) {
+        const ax = data.anchors[i * 2];
+        const az = data.anchors[i * 2 + 1];
+        const cloud = this.sim.cloudAt(ax, az);
+        const heat = this.sim.heatAt(ax, az);
+        const vapor = this.sim.vaporAt(ax, az);
+        const target = Math.min(1.2, cloud * 0.9 + vapor * 0.05 + heat * 0.15);
+        data.targets[i] += (target - data.targets[i]) * Math.min(1, dt * 1.6);
+        const vis = Math.max(0, data.targets[i] - 0.05);
+        const targetY = data.baseY[i] + cloud * 42 + heat * 18;
+        data.offsets[i * 3 + 1] += (targetY - data.offsets[i * 3 + 1]) * Math.min(1, dt * 1.2);
+        const targetS = (3.5 + cloud * 18 + heat * 6) * (0.2 + 0.8 * Math.min(1, vis * 2.2));
+        data.scales[i] += (targetS - data.scales[i]) * Math.min(1, dt * 1.4);
+      }
+      (this.puff.geometry.attributes.aOffset as THREE.BufferAttribute).needsUpdate = true;
+      (this.puff.geometry.attributes.aScale as THREE.BufferAttribute).needsUpdate = true;
+      (this.puff.geometry.attributes.aTargetDensity as THREE.BufferAttribute).needsUpdate = true;
     }
 
     // rain

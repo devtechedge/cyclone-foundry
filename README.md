@@ -7,7 +7,7 @@ A machine for making weather. An interactive 3D experience where a colossal weat
 ![Stack](https://img.shields.io/badge/Stack-Three.js%20%7C%20Vite%20%7C%20React-3b82f6?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-9fc6a1?style=flat-square)
 
-![Hero wide](docs/screenshots/hero_wide.png)
+![Hero wide](docs/screenshots/hero_b_wide.png)
 
 ## Live Demo
 
@@ -27,8 +27,8 @@ A photoreal, interactive scene built as a single-page web experience. The hero m
 - Observation log: stamp moments into the in-scene field journal.
 - Fully offline and self-synthesized: no external assets, no network requests at runtime, audio generated with Web Audio (silent until first interaction).
 
-![Storm](docs/screenshots/hero_storm.png)
-![Harvest](docs/screenshots/hero_harvest.png)
+![Storm](docs/screenshots/hero_b_storm.png)
+![Harvest](docs/screenshots/hero_b_harvest.png)
 
 ## Controls
 

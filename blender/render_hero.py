@@ -18,8 +18,8 @@ scene = bpy.context.scene
 scene.render.engine = "CYCLES"
 scene.cycles.samples = 96
 scene.cycles.use_denoising = True
-scene.render.resolution_x = 1600
-scene.render.resolution_y = 900
+scene.render.resolution_x = 1920
+scene.render.resolution_y = 1080
 scene.render.film_transparent = False
 scene.render.image_settings.file_format = "PNG"
 
@@ -70,22 +70,29 @@ def render_to(name):
     bpy.ops.render.render(write_still=True)
     print("[render]", name)
 
-# Wide golden hour
+# Wide golden hour (Phase B)
 setup_camera("cam_wide", (96, -46, 26), (0, 6, 16))
-render_to("hero_wide.png")
+render_to("hero_b_wide.png")
 
 # Storm-side closer, cooler light
 sun_obj.rotation_euler = (math.radians(46), 0, math.radians(-64))
 sun_data.energy = 2.2
 sun_data.color = (0.72, 0.78, 0.9)
 setup_camera("cam_storm", (60, -38, 20), (-4, 4, 18))
-render_to("hero_storm.png")
+render_to("hero_b_storm.png")
 
 # Harvest dusk from the plinth side
 sun_obj.rotation_euler = (math.radians(14), 0, math.radians(30))
 sun_data.energy = 4.6
 sun_data.color = (1.0, 0.55, 0.3)
 setup_camera("cam_harvest", (82, 36, 9), (-6, 8, 14))
-render_to("hero_harvest.png")
+render_to("hero_b_harvest.png")
+
+# Hub close-up
+sun_obj.rotation_euler = (math.radians(52), 0, math.radians(-42))
+sun_data.energy = 3.8
+sun_data.color = (1.0, 0.82, 0.6)
+setup_camera("cam_closeup", (34, -26, 18), (0, 8, 16))
+render_to("hero_b_closeup.png")
 
 print("[done] HERO RENDERS COMPLETE")

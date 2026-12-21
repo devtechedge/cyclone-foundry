@@ -1,7 +1,5 @@
 import * as THREE from "three";
-import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
-import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
-import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { makeGlowTexture } from "./glow";
 import { AtmosphereCore } from "./AtmosphereCore";
 import { Environment } from "./Environment";
@@ -82,61 +80,14 @@ const CAM_PRESETS: { pos: [number, number, number]; look: [number, number, numbe
   { pos: [18, 6, 2], look: [0, 12, 16] },
 ];
 
-const VIGNETTE = {
-  uniforms: { tDiffuse: { value: null as THREE.Texture | null }, uTime: { value: 0 } },
-  vertexShader: `
-    varying vec2 vUv;
-    void main() {
-      vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `,
-  fragmentShader: `
-    uniform sampler2D tDiffuse;
-    uniform float uTime;
-    varying vec2 vUv;
-    void main() {
-      vec4 col = texture2D(tDiffuse, vUv);
-      vec2 q = vUv * 2.0 - 1.0;
-      float vig = smoothstep(1.25, 0.55, length(q));
-      float grain = (fract(sin(dot(vUv, vec2(12.9898, 78.233)) + uTime * 40.0) * 43758.5453) - 0.5) * 0.035;
-      col.rgb += grain;
-      col.rgb *= 0.78 + 0.22 * vig;
-      gl_FragColor = col;
-    }
-  `,
-};
-
-const GAMMA_COPY = {
-  uniforms: { tDiffuse: { value: null as THREE.Texture | null } },
-  vertexShader: `
-    varying vec2 vUv;
-    void main() {
-      vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `,
-  fragmentShader: `
-    uniform sampler2D tDiffuse;
-    varying vec2 vUv;
-    void main() {
-      vec4 col = texture2D(tDiffuse, vUv);
-      col.rgb = pow(max(col.rgb, vec3(0.0)), vec3(0.4545));
-      gl_FragColor = col;
-    }
-  `,
-};
-
 export class SceneManager {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   private rig = new CameraRig();
   private rigDetach: (() => void) | null = null;
-  private composer: EffectComposer | null = null;
   private glowSprite: THREE.Sprite | null = null;
   private stormGlow: THREE.Sprite | null = null;
-  private vigPass: ShaderPass = new ShaderPass(VIGNETTE);
   private env: Environment;
   private sim = new AtmosphereCore();
   private machine: Machine;
@@ -158,12 +109,13 @@ export class SceneManager {
   private lookTo = new THREE.Vector3();
   private raycaster = new THREE.Raycaster();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-  private noPost = typeof location !== "undefined" && new URLSearchParams(location.search).get("nopost") === "1";
-  private postMode = typeof location !== "undefined" ? (new URLSearchParams(location.search).get("post") ?? "all") : "all";
   private debugPix = typeof location !== "undefined" && new URLSearchParams(location.search).get("debugpix") === "1";
   private testMode = typeof location !== "undefined" && new URLSearchParams(location.search).get("test") === "1";
   private probeMode = typeof location !== "undefined" && new URLSearchParams(location.search).get("probe") === "1";
   private probe2Mode = typeof location !== "undefined" && new URLSearchParams(location.search).get("probe2") === "1";
+  private sampleSky: () => number[][] = () => [];
+  private skyRequested = false;
+  private lastSkySamples: number[][] = [];
   private lastPixel: number[] | null = null;
   private dumpRequested = false;
   private lastDump: string | null = null;
@@ -182,10 +134,41 @@ export class SceneManager {
     this.renderer.shadowMap.enabled = this.quality.shadowMap;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 0.85;
     this.renderer.debug.checkShaderErrors = true;
     container.appendChild(this.renderer.domElement);
     this.rigDetach = this.rig.attach(this.renderer.domElement);
+
+    // image-based lighting: warm studio room for metal reflections
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.38;
+    pmrem.dispose();
+
+    // contact shadow blobs at anchor points
+    const blobTex = makeGlowTexture(0x000000);
+    const blobMat = new THREE.MeshBasicMaterial({
+      map: blobTex,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    const addBlob = (x: number, z: number, r: number) => {
+      const b = new THREE.Mesh(new THREE.PlaneGeometry(r * 2, r * 2), blobMat);
+      b.rotation.x = -Math.PI / 2;
+      b.position.set(x, 0.08, z);
+      this.scene.add(b);
+    };
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      addBlob(Math.cos(a) * 57, Math.sin(a) * 57, 13);
+    }
+    addBlob(64, 26, 12);
+    addBlob(0, 0, 26);
+    const wa = Math.PI / 6;
+    addBlob(Math.cos(wa) * 58.5, Math.sin(wa) * 58.5, 8);
 
     this.camera = new THREE.PerspectiveCamera(
       50,
@@ -200,8 +183,12 @@ export class SceneManager {
     this.rig.apply(this.camera);
 
     this.env = new Environment(this.scene);
-    this.machine = new Machine(this.scene);
-    this.fx = new WeatherFX(this.scene, this.quality);
+    this.machine = new Machine(this.scene, this.quality);
+    this.fx = new WeatherFX(this.scene, this.quality, this.sim);
+    if (new URLSearchParams(location.search).get("bgtest") === "1") {
+      this.scene.background = new THREE.Color(0x1d3d68);
+      this.env.hideSky();
+    }
 
     // three processing
     (window as any).__cfDebug = () => {
@@ -229,6 +216,7 @@ export class SceneManager {
         cameraPos: this.camera.position.toArray(),
         cameraTarget: this.rig.target.toArray(),
         lastPixel: this.lastPixel,
+        skySamples: this.lastSkySamples,
         dumpUrl: this.lastDump,
       };
     };
@@ -236,19 +224,31 @@ export class SceneManager {
       this.dumpRequested = true;
       this.lastDump = null;
     };
-    if (!this.noPost) {
-      this.composer = new EffectComposer(this.renderer);
-      this.composer.addPass(new RenderPass(this.scene, this.camera));
-      if (this.postMode === "all" || this.postMode === "vig") {
-        if (this.quality.enableVignette) {
-          this.composer.addPass(this.vigPass);
+    (window as any).__cfRequestSky = () => {
+      this.skyRequested = true;
+    };
+    this.sampleSky = () => {
+      try {
+        const gl = this.renderer.getContext();
+        const w = this.renderer.domElement.width;
+        const h = this.renderer.domElement.height;
+        const pts: [number, number][] = [
+          [0.5, 0.93], [0.5, 0.8], [0.5, 0.68], [0.5, 0.55],
+          [0.5, 0.42], [0.2, 0.72], [0.82, 0.8],
+        ];
+        const out: number[][] = [];
+        const pix = new Uint8Array(4);
+        for (const [nx, ny] of pts) {
+          const x = Math.floor(nx * w);
+          const y = Math.floor((1 - ny) * h);
+          gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pix);
+          out.push([Math.round(nx * 100), Math.round(ny * 100), ...Array.from(pix).slice(0, 3)]);
         }
+        return out;
+      } catch {
+        return [];
       }
-      if (this.postMode !== "raw") {
-        this.composer.addPass(new ShaderPass(GAMMA_COPY));
-      }
-    }
-
+    };
     // additive glow sprites (replaces broken full-screen bloom)
     const coreTex = makeGlowTexture(0xffa44a);
     this.glowSprite = new THREE.Sprite(
@@ -320,7 +320,6 @@ export class SceneManager {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    this.composer?.setSize(w, h);
   };
 
   private updateFps(dt: number, now: number) {
@@ -394,11 +393,7 @@ export class SceneManager {
       const sm = this.stormGlow.material as THREE.SpriteMaterial;
       sm.opacity = snap.cloud * 0.22 + snap.lightning * 0.25;
     }
-    if (this.composer) {
-      this.composer.render();
-    } else {
-      this.renderer.render(this.scene, this.camera);
-    }
+    this.renderer.render(this.scene, this.camera);
     if (this.probe2Mode) {
       this.camera.position.set(60, 40, 30);
       this.rig.target.set(0, 10, 0);
@@ -459,6 +454,10 @@ export class SceneManager {
         this.lastDump = null;
       }
     }
+    if (this.skyRequested) {
+      this.skyRequested = false;
+      this.lastSkySamples = this.sampleSky();
+    }
 
     this.updateFps(dt, performance.now());
     useFoundry.getState().setGauge({
@@ -508,7 +507,6 @@ export class SceneManager {
     window.removeEventListener("resize", this.onResize);
     this.renderer.domElement.removeEventListener("pointerdown", this.onPointerDown);
     this.rigDetach?.();
-    this.composer?.dispose();
     this.renderer.dispose();
     this.audio.dispose();
     if (this.renderer.domElement.parentElement === this.container) {

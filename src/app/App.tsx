@@ -150,6 +150,7 @@ export default function App() {
     <div style={{ position: "relative", width: "100%", height: "100%" }}>
       <div ref={mountRef} style={{ width: "100%", height: "100%" }} />
 
+      <div className="vig-overlay" aria-hidden="true" />
       <div className="overlay">
         <div className="title-row">
           <h1>CYCLONE FOUNDRY</h1>

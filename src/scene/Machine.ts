@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import type { QualityProfile } from "../util/quality";
 
 const ASSET = (n: string) => `assets/glb/${n}.glb`;
 
@@ -33,6 +34,53 @@ function mergedGeometry(root: THREE.Object3D): { geo: THREE.BufferGeometry; mat:
   return { geo: geo ?? (geoms[0] as THREE.BufferGeometry), mat: firstMaterial(meshes[0].material) };
 }
 
+function firstMesh(root: THREE.Object3D): THREE.Mesh {
+  let out: THREE.Mesh | undefined;
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!out && m.isMesh) out = m;
+  });
+  return out!;
+}
+
+function postTweak(mat: THREE.Material, name: string) {
+  if (!(mat instanceof THREE.MeshStandardMaterial)) return;
+  const p = mat as unknown as {
+    anisotropy?: number;
+    clearcoat?: number;
+    clearcoatRoughness?: number;
+    envMapIntensity?: number;
+  };
+  if (name.includes("bronze")) {
+    mat.metalness = 1;
+    mat.roughness = 0.3;
+    p.anisotropy = 0.7;
+    p.envMapIntensity = 1.5;
+  } else if (name.includes("brass")) {
+    mat.metalness = 1;
+    mat.roughness = 0.13;
+    p.anisotropy = 0.85;
+    p.envMapIntensity = 1.7;
+  } else if (name.includes("copper")) {
+    mat.metalness = 0.85;
+    mat.roughness = 0.48;
+    p.envMapIntensity = 1.2;
+  } else if (name.includes("steel_painted")) {
+    p.clearcoat = 0.6;
+    p.clearcoatRoughness = 0.35;
+    p.envMapIntensity = 0.95;
+  } else if (name.includes("steel_dark")) {
+    p.envMapIntensity = 0.9;
+  } else if (name.includes("glass")) {
+    p.envMapIntensity = 1.8;
+  } else if (name.includes("water")) {
+    p.envMapIntensity = 1.6;
+    mat.roughness = 0.06;
+  } else if (name.includes("concrete") || name.includes("stone")) {
+    mat.roughness = 0.96;
+  }
+}
+
 export class Machine {
   readonly group = new THREE.Group();
   private outerRing = new THREE.Group();
@@ -45,8 +93,10 @@ export class Machine {
   private coreMat: THREE.MeshStandardMaterial | null = null;
   private coreMesh: THREE.Object3D | null = null;
   private vanesCount = 120;
+  private quality: QualityProfile;
 
-  constructor(private scene: THREE.Scene) {
+  constructor(private scene: THREE.Scene, quality: QualityProfile) {
+    this.quality = quality;
     this.scene.add(this.group);
   }
 
@@ -57,7 +107,7 @@ export class Machine {
       return gltf.scene;
     };
 
-    // --- outer ring: 24 merged rotated copies of the segment scene
+    // --- outer ring full + LOD
     const seg = await load("wheel_segment");
     const segMeshes = collectMeshes(seg);
     const ringGeoms: THREE.BufferGeometry[] = [];
@@ -73,14 +123,31 @@ export class Machine {
     const ringGeo = mergeGeometries(ringGeoms, false)!;
     ringGeo.computeBoundingBox();
     ringGeo.computeBoundingSphere();
-    const ringMat = segMeshes[0].material;
-    this.outerRing.add(new THREE.Mesh(ringGeo, ringMat));
+    const ringMesh = new THREE.Mesh(ringGeo, segMeshes[0].material);
+    const ringLod = new THREE.LOD();
+    ringLod.addLevel(ringMesh, 0);
+    try {
+      const segLod = await load("wheel_segment_lod");
+      const lodMesh = firstMesh(segLod);
+      const lodGeo = lodMesh.geometry.clone();
+      const lodGeoms: THREE.BufferGeometry[] = [];
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * Math.PI * 2;
+        const g = lodGeo.clone();
+        g.applyMatrix4(new THREE.Matrix4().makeRotationZ(a));
+        lodGeoms.push(g);
+      }
+      const mergedLod = mergeGeometries(lodGeoms, false)!;
+      mergedLod.computeBoundingSphere();
+      ringLod.addLevel(new THREE.Mesh(mergedLod, lodMesh.material), 260);
+    } catch {
+      /* LOD optional */
+    }
+    this.outerRing.add(ringLod);
 
-    // --- inner wheel (spokes + rims)
     const spokes = await load("spokes_wheel");
     this.innerWheel.add(spokes);
 
-    // --- hub
     const hub = await load("hub");
     hub.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -94,12 +161,10 @@ export class Machine {
     });
     this.group.add(hub);
 
-    // --- counterweights
     const cw = await load("counterweights");
     this.counterweights.add(cw);
     this.group.add(this.counterweights);
 
-    // --- vanes: merged geometry + instancing
     const vane = await load("vane");
     const { geo: vaneGeo, mat: vaneMat } = mergedGeometry(vane);
     this.vanes = new THREE.InstancedMesh(vaneGeo, vaneMat, this.vanesCount);
@@ -116,7 +181,6 @@ export class Machine {
     this.group.add(this.outerRing);
     this.group.add(this.innerWheel);
 
-    // --- towers: 4 full clones
     const tower = await load("tower");
     tower.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -132,7 +196,6 @@ export class Machine {
       this.group.add(t);
     }
 
-    // --- static props
     const plinth = await load("plinth");
     plinth.position.set(64, 26, 0);
     this.group.add(plinth);
@@ -143,7 +206,7 @@ export class Machine {
     const terrain = await load("terrain");
     this.group.add(terrain);
 
-    // --- cables from tower tops to hub
+    // cables
     const cableMat = new THREE.MeshStandardMaterial({
       color: 0x1a1e24,
       roughness: 0.7,
@@ -159,11 +222,70 @@ export class Machine {
       this.group.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 14, 0.16, 6, false), cableMat));
     }
 
-    // disable frustum culling for all static assets (scene is modest; avoids
-    // stale bounding-sphere culling after GLB transforms)
+    // --- instanced landscape
+    const blade = await load("grass_blade");
+    const bladeMesh = firstMesh(blade);
+    const grassCount = this.quality.grassBlades;
+    const grass = new THREE.InstancedMesh(bladeMesh.geometry, bladeMesh.material, grassCount);
+    const m4 = new THREE.Matrix4();
+    const v3 = new THREE.Vector3();
+    const q = new THREE.Quaternion();
+    const s = new THREE.Vector3();
+    for (let i = 0; i < grassCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 66 + Math.random() * 330;
+      v3.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      q.setFromEuler(new THREE.Euler(0, Math.random() * Math.PI * 2, 0));
+      const sc = 0.7 + Math.random() * 1.4;
+      s.set(sc, sc, sc);
+      m4.compose(v3, q, s);
+      grass.setMatrixAt(i, m4);
+    }
+    grass.instanceMatrix.needsUpdate = true;
+    this.group.add(grass);
+
+    const flower = await load("flower");
+    const flowerMesh = firstMesh(flower);
+    const flowerCount = Math.floor(this.quality.grassBlades / 10);
+    const flowers = new THREE.InstancedMesh(flowerMesh.geometry, flowerMesh.material, flowerCount);
+    for (let i = 0; i < flowerCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 70 + Math.random() * 310;
+      v3.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      q.setFromEuler(new THREE.Euler(0, Math.random() * Math.PI * 2, 0));
+      const sc = 0.8 + Math.random() * 1.2;
+      s.set(sc, sc, sc);
+      m4.compose(v3, q, s);
+      flowers.setMatrixAt(i, m4);
+    }
+    flowers.instanceMatrix.needsUpdate = true;
+    this.group.add(flowers);
+
+    const stone = await load("stone");
+    const stoneMesh = firstMesh(stone);
+    const stoneCount = 240;
+    const stones = new THREE.InstancedMesh(stoneMesh.geometry, stoneMesh.material, stoneCount);
+    for (let i = 0; i < stoneCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 68 + Math.random() * 330;
+      v3.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      q.setFromEuler(new THREE.Euler(0, Math.random() * Math.PI * 2, 0));
+      const sc = 0.5 + Math.random() * 2.2;
+      s.set(sc, sc * 0.6, sc);
+      m4.compose(v3, q, s);
+      stones.setMatrixAt(i, m4);
+    }
+    stones.instanceMatrix.needsUpdate = true;
+    this.group.add(stones);
+
+    // --- material differentiation
     this.group.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (m.isMesh) m.frustumCulled = false;
+      if (m.isMesh) {
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mm of mats) postTweak(mm, mm.name);
+        m.frustumCulled = false;
+      }
     });
 
     onProgress?.(1);

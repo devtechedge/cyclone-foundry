@@ -55,7 +55,7 @@ function Dial({
   return (
     <div className="dial-wrap">
       <div className="deck-label">{label}</div>
-      <div className="dial" ref={ref} role="slider" aria-label={label} aria-valuenow={Math.round(value * 100)} tabIndex={0}
+      <div className="dial" ref={ref} data-testid={`dial-${label.toLowerCase().replace(/\s+/g, "-")}`} role="slider" aria-label={label} aria-valuenow={Math.round(value * 100)} tabIndex={0}
         onKeyDown={(e) => {
           if (e.key === "ArrowLeft" || e.key === "ArrowDown") onChange(Math.max(0, value - 0.05));
           if (e.key === "ArrowRight" || e.key === "ArrowUp") onChange(Math.min(1, value + 0.05));
@@ -74,6 +74,21 @@ export default function App() {
   const mountRef = useRef<HTMLDivElement>(null);
   const managerRef = useRef<SceneManager | null>(null);
   const [logId, setLogId] = useState(0);
+  const [theme, setTheme] = useState<"dark" | "light">(() => {
+    const t = document.documentElement.getAttribute("data-theme");
+    return t === "light" ? "light" : "dark";
+  });
+
+  const toggleTheme = () => {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    document.documentElement.setAttribute("data-theme", next);
+    try {
+      localStorage.setItem("cf-theme", next);
+    } catch {
+      /* ignore */
+    }
+  };
 
   const {
     heat, moisture, shear, harvest,
@@ -151,6 +166,9 @@ export default function App() {
           <button className="icon-btn" onClick={toggleMuted} aria-label="Mute" title="Mute">
             {muted ? "🔇" : "🔊"}
           </button>
+          <button className="icon-btn" onClick={toggleTheme} aria-label="Toggle theme" title="Light / dark">
+            {theme === "dark" ? "☀" : "☾"}
+          </button>
           <select
             value={tier}
             onChange={(e) => setTier(e.target.value as "high" | "medium" | "low")}
@@ -170,9 +188,9 @@ export default function App() {
           </select>
         </div>
 
-        <div className="cam-strip panel">
+        <div className="cam-strip panel" data-testid="cam-strip">
           {["Wide", "Ring", "Hub", "Plinth", "Field"].map((name, i) => (
-            <button key={name} className={`cam-chip ${cam === i ? "active" : ""}`} onClick={() => setCam(i)}>
+            <button key={name} data-testid={`cam-${i}`} className={`cam-chip ${cam === i ? "active" : ""}`} onClick={() => setCam(i)}>
               {name}
             </button>
           ))}
@@ -188,7 +206,7 @@ export default function App() {
           <Dial label="Wind shear" value={shear} onChange={setShear} />
           <div className="deck-section">
             <div className="deck-label">Master valve</div>
-            <button className={`valve-btn ${harvest ? "on" : ""}`} onClick={() => setHarvest(!harvest)}>
+            <button data-testid="master-valve" className={`valve-btn ${harvest ? "on" : ""}`} onClick={() => setHarvest(!harvest)}>
               {harvest ? "Harvesting" : "Harvest"}
             </button>
           </div>
@@ -223,7 +241,7 @@ export default function App() {
                 <b>{e.label}</b> · t+{e.time}s
               </div>
             ))}
-            <button className="stamp-btn" onClick={stamp}>Stamp observation</button>
+            <button className="stamp-btn" data-testid="stamp" onClick={stamp}>Stamp observation</button>
           </div>
         )}
 

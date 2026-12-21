@@ -2,9 +2,17 @@
 
 A machine for making weather. An interactive 3D experience where a colossal weather engine stands on a grassy steppe and visibly forges storms: it spins, moistens and electrifies air into a real supercell, then harvests the rain to drive its own flywheel.
 
-Live demo: https://cyclone-foundry.vercel.app
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-cyclone--foundry.vercel.app-ffbe5c?style=flat-square)](https://cyclone-foundry.vercel.app)
+![Stack](https://img.shields.io/badge/Stack-Three.js%20%7C%20Vite%20%7C%20React-3b82f6?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-9fc6a1?style=flat-square)
 
 ![Hero wide](docs/screenshots/hero_wide.png)
+
+## Live Demo
+
+https://cyclone-foundry.vercel.app
+
+> Fully client-side and offline: all geometry, shaders, textures and audio are generated locally. No backend, no external requests, no analytics.
 
 ## What it is
 

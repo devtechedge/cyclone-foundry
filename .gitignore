@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.local
+.env
+.env.*
+.DS_Store
+*.tsbuildinfo
+playwright-report/
+test-results/
+docs/qa/
